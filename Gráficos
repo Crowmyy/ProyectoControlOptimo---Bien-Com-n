@@ -1,0 +1,784 @@
+include("Estructuras.jl")
+import .Estructuras
+using Plots
+
+
+function plot_trajectory(tr::Trajectory)
+    p1 = plot(tr.t_state, tr.S, xlabel="t", ylabel="S",
+              title="Stock S(t)", label="S")
+
+    p2 = plot(tr.t_state, tr.K, xlabel="t", ylabel="K",
+              title="Capital K(t)", label="K")
+
+    p3 = plot(tr.t_ctrl, tr.C, xlabel="t", ylabel="C",
+              title="Consumo C(t)", label="C")
+
+    p4 = plot(tr.t_ctrl, tr.R, xlabel="t", ylabel="R",
+              title="Extracción por agente R(t)", label="R")
+
+    # L(t) solo si existe
+    if tr.L !== nothing
+        p5 = plot(tr.t_ctrl, tr.L, xlabel="t", ylabel="L",
+                  title="Trabajo L(t)", label="L")
+    else
+        p5 = plot()   # panel vacío
+    end
+
+    # --- Gráficos individuales por agente en modo Nash ---
+    if tr.mode == :nash
+        # R individuales
+        pR = plot(title="Extracción individual Rᵢ(t)",
+                  xlabel="t", ylabel="Rᵢ")
+        for i in 1:tr.n
+            plot!(pR, tr.t_ctrl, tr.R_agents[i, :], label="Agente $i")
+        end
+
+        # C individuales
+        pC = plot(title="Consumo individual Cᵢ(t)",
+                  xlabel="t", ylabel="Cᵢ")
+        for i in 1:tr.n
+            plot!(pC, tr.t_ctrl, tr.C_agents[i, :], label="Agente $i")
+        end
+    else
+        pR = plot()
+        pC = plot()
+    end
+
+    return plot(p1, p2, p3, p4, p5, pR, pC,
+                layout = (3, 3), size=(1200, 900))
+end
+
+
+using Plots # Asegúrate de tener este paquete cargado
+
+"""
+    plot_coop_results(res::Trajectory)
+
+Genera un gráfico combinado de 2x2 para las trayectorias del caso cooperativo: 
+Stock, Capital Agregado, Extracción Agregada y Consumo Agregado.
+"""
+function plot_coop_results(res::Trajectory)
+    
+    # ----------------------------------------------------------------------
+    # 1. Gráfico del Stock (S)
+    # ----------------------------------------------------------------------
+    p1 = plot(res.t_state, res.S, 
+              label="Stock S(t)", 
+              title="Stock del Recurso", 
+              xlabel="t", 
+              ylabel="S", 
+              legend=:bottomleft, 
+              linewidth=2)
+
+    # ----------------------------------------------------------------------
+    # 2. Gráfico del Capital Agregado (K)
+    # ----------------------------------------------------------------------
+    p2 = plot(res.t_state, res.K, 
+              label="Capital Total K(t)", 
+              title="Capital Acumulado", 
+              xlabel="t", 
+              ylabel="K", 
+              linewidth=3, 
+              color=:red)
+
+    # Nota: Si el caso cooperativo almacena los K_agents, se pueden añadir así:
+    if res.K_agents !== nothing
+        for i in 1:res.n
+            plot!(p2, res.t_state, res.K_agents[i, :], 
+                  label="K Agente $i", 
+                  linestyle=:dash, 
+                  alpha=0.6)
+        end
+    end
+
+    # ----------------------------------------------------------------------
+    # 3. Gráfico de la Extracción Agregada (R)
+    # ----------------------------------------------------------------------
+    p3 = plot(res.t_ctrl, res.R, 
+              label="Extracción Total R(t)", 
+              title="Tasa de Extracción", 
+              xlabel="t", 
+              ylabel="R", 
+              linewidth=3, 
+              color=:green)
+
+    # ----------------------------------------------------------------------
+    # 4. Gráfico del Consumo Agregado (C)
+    # ----------------------------------------------------------------------
+    p4 = plot(res.t_ctrl, res.C, 
+              label="Consumo Total C(t)", 
+              title="Tasa de Consumo", 
+              xlabel="t", 
+              ylabel="C", 
+              linewidth=3, 
+              color=:blue)
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar todos los gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Solución Cooperativa Agregada (n=$(res.n))", 
+                   titlefontsize=14)
+
+    return P_final
+end
+
+using Plots # Asegúrate de tener este paquete cargado
+
+"""
+    plot_coop_comparison(results::Vector{Trajectory})
+
+Compara y grafica las trayectorias agregadas (S, K, R, C) de múltiples soluciones 
+cooperativas. La leyenda se genera automáticamente usando el número de agentes (n).
+"""
+function plot_coop_comparison(results::Vector{Trajectory})
+    
+    # Inicializa los 4 subgráficos
+    pS = plot(title="Stock S(t)", xlabel="Tiempo", ylabel="S", legend=:bottomleft)
+    pK = plot(title="Capital K(t)", xlabel="Tiempo", ylabel="K")
+    pR = plot(title="Extracción R(t)", xlabel="Tiempo", ylabel="R")
+    pC = plot(title="Consumo C(t)", xlabel="Tiempo", ylabel="C")
+
+    # 1. Iterar sobre cada resultado
+    for res in results
+        n_agentes = res.n
+        label_str = "n = $n_agentes"
+        
+        # 2. Agregar la trayectoria del Stock S (vs. t_state)
+        plot!(pS, res.t_state, res.S, 
+              label=label_str, 
+              linewidth=2)
+
+        # 3. Agregar la trayectoria de Capital Agregado K (vs. t_state)
+        plot!(pK, res.t_state, res.K, 
+              label=label_str, 
+              linewidth=2)
+              
+        # 4. Agregar la trayectoria de Extracción Agregada R (vs. t_ctrl)
+        plot!(pR, res.t_ctrl, res.R, 
+              label=label_str, 
+              linewidth=2)
+
+        # 5. Agregar la trayectoria de Consumo Agregado C (vs. t_ctrl)
+        plot!(pC, res.t_ctrl, res.C, 
+              label=label_str, 
+              linewidth=2)
+    end
+
+    # 6. Combinar todos los gráficos en una figura final
+    P_final = plot(pS, pK, pR, pC, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Comparación: Caso Cooperativo (distintos n)", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    return P_final
+end
+
+using Plots # Asegúrate de haber cargado el paquete Plots
+
+"""
+    plot_nash_results(res::Trajectory)
+
+Genera un gráfico combinado de 2x2 para las trayectorias del caso Nash 
+(Equilibrio de múltiples agentes): Stock agregado y trayectorias individuales 
+de Capital, Extracción y Consumo.
+"""
+function plot_nash_results(res::Trajectory)
+    
+    n_agentes = res.n
+    
+    # ----------------------------------------------------------------------
+    # 1. Gráfico del Stock Agregado (S)
+    # ----------------------------------------------------------------------
+    p1 = plot(res.t_state, res.S, 
+              label="Stock S(t)", 
+              title="Stock del Recurso (S)", 
+              xlabel="Tiempo (t)", 
+              ylabel="S", 
+              legend=:bottomleft, 
+              linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 2. Gráfico del Capital Individual (K_i)
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Capital Individual (Kᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Kᵢ")
+    
+    # Iterar sobre los agentes
+    for i in 1:n_agentes
+        plot!(p2, res.t_state, res.K_agents[i, :], 
+              label="K Agente $i", 
+              linewidth=2)
+    end
+
+    # ----------------------------------------------------------------------
+    # 3. Gráfico de la Extracción Individual (R_i)
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Extracción Individual (Rᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Rᵢ")
+
+    # Iterar sobre los agentes
+    for i in 1:n_agentes
+        plot!(p3, res.t_ctrl, res.R_agents[i, :], 
+              label="R Agente $i", 
+              linewidth=2)
+    end
+
+    # ----------------------------------------------------------------------
+    # 4. Gráfico del Consumo Individual (C_i)
+    # ----------------------------------------------------------------------
+    p4 = plot(title="Consumo Individual (Cᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Cᵢ")
+
+    # Iterar sobre los agentes
+    for i in 1:n_agentes
+        plot!(p4, res.t_ctrl, res.C_agents[i, :], 
+              label="C Agente $i", 
+              linewidth=2)
+    end
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar todos los gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Solución de Equilibrio de Nash (n=$(n_agentes))", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    return P_final
+end
+
+
+using Plots # Asegúrate de haber cargado el paquete Plots
+
+"""
+    plot_nash_commonK_results(res::Trajectory)
+
+Genera un gráfico combinado de 2x2 para las trayectorias del caso Nash Simétrico
+con Capital Común. Muestra las variables de estado y control AGREGADAS.
+"""
+function plot_nash_commonK_results(res::Trajectory)
+    
+    n_agentes = res.n
+    
+    # ----------------------------------------------------------------------
+    # 1. Stock del Recurso (S) - Estado Común
+    # ----------------------------------------------------------------------
+    p1 = plot(res.t_state, res.S, 
+              label="Stock S(t)", 
+              title="Stock del Recurso (S)", 
+              xlabel="Tiempo (t)", 
+              ylabel="S", 
+              legend=:bottomleft, 
+              linewidth=3)
+    
+    # ----------------------------------------------------------------------
+    # 2. Capital Común (K) - Estado Común
+    # ----------------------------------------------------------------------
+    # K ya es el capital total agregado en el struct Trajectory para este caso.
+    p2 = plot(res.t_state, res.K, 
+              label="Capital Total K(t)", 
+              title="Capital Común (K Total)", 
+              xlabel="Tiempo (t)", 
+              ylabel="K", 
+              legend=:topright, 
+              linewidth=3, 
+              color=:darkred)
+
+    # ----------------------------------------------------------------------
+    # 3. Extracción Total (R) - Control Agregado
+    # ----------------------------------------------------------------------
+    # R es la extracción total (R_total = n * R_i)
+    p3 = plot(res.t_ctrl, res.R, 
+              label="Extracción Total R(t)", 
+              title="Extracción Agregada (R Total)", 
+              xlabel="Tiempo (t)", 
+              ylabel="R", 
+              legend=:topright, 
+              linewidth=3, 
+              color=:darkgreen)
+
+    # ----------------------------------------------------------------------
+    # 4. Consumo Total (C) - Control Agregado
+    # ----------------------------------------------------------------------
+    # C es el consumo total (C_total = n * C_i)
+    p4 = plot(res.t_ctrl, res.C, 
+              label="Consumo Total C(t)", 
+              title="Consumo Agregado (C Total)", 
+              xlabel="Tiempo (t)", 
+              ylabel="C", 
+              legend=:topright, 
+              linewidth=3, 
+              color=:blue)
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar todos los gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Solución de Equilibrio de Nash (Capital Común, n=$(n_agentes))", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    return P_final
+end
+
+using Plots # Asegúrate de haber cargado el paquete Plots
+
+"""
+    plot_nash_individual_commonK_results(res::Trajectory)
+
+Genera un gráfico combinado de 2x2 mostrando el Stock agregado y las trayectorias
+individuales (simétricas) de Capital, Extracción y Consumo.
+"""
+function plot_nash_individual_commonK_results(res::Trajectory)
+    
+    n_agentes = res.n
+    
+    # ----------------------------------------------------------------------
+    # 1. Gráfico del Stock Agregado (S) - Siempre es único
+    # ----------------------------------------------------------------------
+    p1 = plot(res.t_state, res.S, 
+              label="Stock S(t)", 
+              title="Stock del Recurso (S)", 
+              xlabel="Tiempo (t)", 
+              ylabel="S", 
+              legend=:bottomleft, 
+              linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 2. Gráfico del Capital Individual/Común (Kᵢ)
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Capital Común (Kᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Kᵢ")
+    
+    # K_agents debe mostrar n líneas (que se superponen)
+    for i in 1:n_agentes
+        plot!(p2, res.t_state, res.K_agents[i, :], 
+              label=(i == 1 ? "K Agente 1" : nothing), # Solo etiquetar la primera línea
+              linewidth=2, 
+              linecolor=:darkred)
+    end
+    plot!(p2, res.t_state, res.K, label="K Total (Común)", linewidth=3, linecolor=:black, linestyle=:dash)
+
+
+    # ----------------------------------------------------------------------
+    # 3. Gráfico de la Extracción Individual (Rᵢ)
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Extracción Individual (Rᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Rᵢ")
+
+    # R_agents debe mostrar n líneas (que se superponen)
+    for i in 1:n_agentes
+        plot!(p3, res.t_ctrl, res.R_agents[i, :], 
+              label=(i == 1 ? "R Agente 1" : nothing), # Solo etiquetar la primera línea
+              linewidth=2, 
+              linecolor=:darkgreen)
+    end
+    plot!(p3, res.t_ctrl, res.R ./ n_agentes, label="R Promedio", linewidth=3, linecolor=:black, linestyle=:dash)
+
+
+    # ----------------------------------------------------------------------
+    # 4. Gráfico del Consumo Individual (Cᵢ)
+    # ----------------------------------------------------------------------
+    p4 = plot(title="Consumo Individual (Cᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Cᵢ")
+
+    # C_agents debe mostrar n líneas (que se superponen)
+    for i in 1:n_agentes
+        plot!(p4, res.t_ctrl, res.C_agents[i, :], 
+              label=(i == 1 ? "C Agente 1" : nothing), # Solo etiquetar la primera línea
+              linewidth=2, 
+              linecolor=:blue)
+    end
+    plot!(p4, res.t_ctrl, res.C ./ n_agentes, label="C Promedio", linewidth=3, linecolor=:black, linestyle=:dash)
+
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar todos los gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Solución de Equilibrio de Nash (Capital Común) - Trayectorias Individuales", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    return P_final
+end
+
+
+using Plots # Asegúrate de tener cargado el paquete Plots
+
+"""
+    plot_coop_vs_nash_commonK(res_coop_n2::Trajectory, res_coop_n3::Trajectory,
+                              res_nash_n2::Trajectory, res_nash_n3::Trajectory)
+
+Compara las trayectorias AGREGADAS (S, K, R, C) del caso Cooperativo y del
+Juego Diferencial con Capital Común, contrastando N=2 (punteada) y N=3 (continua).
+"""
+function plot_coop_vs_nash_commonK(res_coop_n2::Trajectory, res_coop_n3::Trajectory,
+                                   res_nash_n2::Trajectory, res_nash_n3::Trajectory)
+
+    # 1. Definición de Estilos
+    styles = Dict(
+        :Coop_N2 => (color=:blue, linestyle=:dash, label="Cooperativo (N=2)"),
+        :Coop_N3 => (color=:blue, linestyle=:solid, label="Cooperativo (N=3)"),
+        :Nash_N2 => (color=:red, linestyle=:dash, label="Nash K Común (N=2)"),
+        :Nash_N3 => (color=:red, linestyle=:solid, label="Nash K Común (N=3)")
+    )
+
+    # Las trayectorias de tiempo de estado y control son las mismas para todos
+    t_state = res_coop_n3.t_state
+    t_ctrl = res_coop_n3.t_ctrl
+
+    # ----------------------------------------------------------------------
+    # 1. Stock del Recurso (S)
+    # ----------------------------------------------------------------------
+    p1 = plot(title="Stock del Recurso", xlabel="Tiempo (t)", ylabel="S", legend=:bottomleft)
+    
+    # Caso Cooperativo
+    plot!(p1, t_state, res_coop_n2.S; styles[:Coop_N2]..., linewidth=3)
+    plot!(p1, t_state, res_coop_n3.S; styles[:Coop_N3]..., linewidth=3)
+    # Caso Nash K Común
+    plot!(p1, t_state, res_nash_n2.S; styles[:Nash_N2]..., linewidth=3)
+    plot!(p1, t_state, res_nash_n3.S; styles[:Nash_N3]..., linewidth=3)
+    
+    # ----------------------------------------------------------------------
+    # 2. Capital Total (K)
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Capital Total", xlabel="Tiempo (t)", ylabel="K", legend=:topleft)
+    
+    # Caso Cooperativo
+    plot!(p2, t_state, res_coop_n2.K; styles[:Coop_N2]..., linewidth=3)
+    plot!(p2, t_state, res_coop_n3.K; styles[:Coop_N3]..., linewidth=3)
+    # Caso Nash K Común
+    plot!(p2, t_state, res_nash_n2.K; styles[:Nash_N2]..., linewidth=3)
+    plot!(p2, t_state, res_nash_n3.K; styles[:Nash_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 3. Extracción Total (R)
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Extracción Total", xlabel="Tiempo (t)", ylabel="R", legend=false)
+    
+    # Caso Cooperativo
+    plot!(p3, t_ctrl, res_coop_n2.R; styles[:Coop_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_coop_n3.R; styles[:Coop_N3]..., linewidth=3)
+    # Caso Nash K Común
+    plot!(p3, t_ctrl, res_nash_n2.R; styles[:Nash_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_nash_n3.R; styles[:Nash_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 4. Consumo Total (C)
+    # ----------------------------------------------------------------------
+    p4 = plot(title="Consumo Total", xlabel="Tiempo (t)", ylabel="C", legend=false)
+    
+    # Caso Cooperativo
+    plot!(p4, t_ctrl, res_coop_n2.C; styles[:Coop_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_coop_n3.C; styles[:Coop_N3]..., linewidth=3)
+    # Caso Nash K Común
+    plot!(p4, t_ctrl, res_nash_n2.C; styles[:Nash_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_nash_n3.C; styles[:Nash_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # Combinar Gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Comparación: Cooperativo (Azul) vs. Nash K Común (Rojo)", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    return P_final
+end
+
+using Plots # Asegúrate de tener cargado el paquete Plots
+
+"""
+    plot_nash_comparison(res_commonK_n2::Trajectory, res_commonK_n3::Trajectory,
+                         res_hetero_n2::Trajectory, res_hetero_n3::Trajectory)
+
+Compara las trayectorias AGREGADAS (S, K, R, C) de los Juegos Diferenciales de Nash
+con Capital Común (Rojo) y Capital Privado Heterogéneo (Verde), contrastando N=2 (punteada)
+y N=3 (continua).
+"""
+function plot_nash_comparison(res_commonK_n2::Trajectory, res_commonK_n3::Trajectory,
+                              res_hetero_n2::Trajectory, res_hetero_n3::Trajectory)
+
+    # 1. Definición de Estilos (Rojo para K Común, Verde para K Privado Heterogéneo)
+    styles = Dict(
+        :CommonK_N2 => (color=:red, linestyle=:dash, label="K Común (N=2)"),
+        :CommonK_N3 => (color=:red, linestyle=:solid, label="K Común (N=3)"),
+        :HeteroK_N2 => (color=:green, linestyle=:dash, label="K Privado Hetero (N=2)"),
+        :HeteroK_N3 => (color=:green, linestyle=:solid, label="K Privado Hetero (N=3)")
+    )
+
+    # Las trayectorias de tiempo de estado y control son las mismas para todos
+    t_state = res_commonK_n3.t_state
+    t_ctrl = res_commonK_n3.t_ctrl
+
+    # ----------------------------------------------------------------------
+    # 1. Stock del Recurso (S)
+    # ----------------------------------------------------------------------
+    p1 = plot(title="Stock del Recurso", xlabel="Tiempo (t)", ylabel="S", legend=:bottomleft)
+    
+    # Caso Nash K Común (Rojo)
+    plot!(p1, t_state, res_commonK_n2.S; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p1, t_state, res_commonK_n3.S; styles[:CommonK_N3]..., linewidth=3)
+    # Caso Nash K Privado Heterogéneo (Verde)
+    plot!(p1, t_state, res_hetero_n2.S; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p1, t_state, res_hetero_n3.S; styles[:HeteroK_N3]..., linewidth=3)
+    
+    # ----------------------------------------------------------------------
+    # 2. Capital Total Agregado (K)
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Capital Total", xlabel="Tiempo (t)", ylabel="K", legend=:topleft)
+    
+    # Caso Nash K Común (Rojo)
+    plot!(p2, t_state, res_commonK_n2.K; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p2, t_state, res_commonK_n3.K; styles[:CommonK_N3]..., linewidth=3)
+    # Caso Nash K Privado Heterogéneo (Verde)
+    plot!(p2, t_state, res_hetero_n2.K; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p2, t_state, res_hetero_n3.K; styles[:HeteroK_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 3. Extracción Total Agregada (R)
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Extracción Total", xlabel="Tiempo (t)", ylabel="R", legend=false)
+    
+    # Caso Nash K Común (Rojo)
+    plot!(p3, t_ctrl, res_commonK_n2.R; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_commonK_n3.R; styles[:CommonK_N3]..., linewidth=3)
+    # Caso Nash K Privado Heterogéneo (Verde)
+    plot!(p3, t_ctrl, res_hetero_n2.R; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_hetero_n3.R; styles[:HeteroK_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 4. Consumo Total Agregado (C)
+    # ----------------------------------------------------------------------
+    p4 = plot(title="Consumo Total", xlabel="Tiempo (t)", ylabel="C", legend=false)
+    
+    # Caso Nash K Común (Rojo)
+    plot!(p4, t_ctrl, res_commonK_n2.C; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_commonK_n3.C; styles[:CommonK_N3]..., linewidth=3)
+    # Caso Nash K Privado Heterogéneo (Verde)
+    plot!(p4, t_ctrl, res_hetero_n2.C; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_hetero_n3.C; styles[:HeteroK_N3]..., linewidth=3)
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar Gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Comparación de Juegos Diferenciales de Nash (N={2, 3})", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    display(P_final)
+    return P_final
+end
+
+"""
+    plot_hetero_individual_n3(res_hetero_n3::Trajectory)
+
+Muestra las trayectorias INDIVIDUALES de Capital (Kᵢ), Extracción (Rᵢ) y Consumo (Cᵢ)
+para el caso Nash con Capital Privado Heterogéneo con N=3 agentes, usando diferentes colores.
+"""
+function plot_hetero_individual_n3(res_hetero_n3::Trajectory)
+    
+    n_agentes = res_hetero_n3.n # Debería ser 3
+    
+    # Definición de colores para cada agente
+    agent_colors = [:green, :purple, :orange]
+
+    # ----------------------------------------------------------------------
+    # 1. Capital Individual (Kᵢ)
+    # ----------------------------------------------------------------------
+    p1 = plot(title="Capital Individual (Kᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Kᵢ",
+              legend=:bottomright)
+    
+    for i in 1:n_agentes
+        plot!(p1, res_hetero_n3.t_state, res_hetero_n3.K_agents[i, :], 
+              label="Agente $i", 
+              linewidth=3, 
+              color=agent_colors[i])
+    end
+    # Agregar el total para referencia
+    plot!(p1, res_hetero_n3.t_state, res_hetero_n3.K, label="K Total", linewidth=2, linecolor=:black, linestyle=:dot)
+
+    # ----------------------------------------------------------------------
+    # 2. Extracción Individual (Rᵢ)
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Extracción Individual (Rᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Rᵢ",
+              legend=:topright)
+
+    for i in 1:n_agentes
+        plot!(p2, res_hetero_n3.t_ctrl, res_hetero_n3.R_agents[i, :], 
+              label="Agente $i", 
+              linewidth=3, 
+              color=agent_colors[i])
+    end
+    # Agregar el total para referencia
+    plot!(p2, res_hetero_n3.t_ctrl, res_hetero_n3.R, label="R Total", linewidth=2, linecolor=:black, linestyle=:dot)
+
+
+    # ----------------------------------------------------------------------
+    # 3. Consumo Individual (Cᵢ)
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Consumo Individual (Cᵢ)", 
+              xlabel="Tiempo (t)", 
+              ylabel="Cᵢ",
+              legend=:bottomright)
+
+    for i in 1:n_agentes
+        plot!(p3, res_hetero_n3.t_ctrl, res_hetero_n3.C_agents[i, :], 
+              label="Agente $i", 
+              linewidth=3, 
+              color=agent_colors[i])
+    end
+    # Agregar el total para referencia
+    plot!(p3, res_hetero_n3.t_ctrl, res_hetero_n3.C, label="C Total", linewidth=2, linecolor=:black, linestyle=:dot)
+
+
+    # ----------------------------------------------------------------------
+    # 4. Combinar gráficos (K, R, C, dejando un espacio para el Stock si se quisiera)
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, plot(), # Añadir un plot vacío para mantener la cuadrícula 2x2
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="Trayectorias Individuales - Nash K Privado Heterogéneo (N=3)", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    display(P_final)
+    return P_final
+end
+
+using Plots # Asegúrate de tener cargado el paquete Plots
+
+"""
+    plot_nash_comparison_combined(res_commonK_n2::Trajectory, res_commonK_n3::Trajectory,
+                                  res_hetero_n2::Trajectory, res_hetero_n3::Trajectory)
+
+Compara las trayectorias AGREGADAS de los 4 escenarios y añade las 3 trayectorias 
+INDIVIDUALES del caso Nash K Privado Heterogéneo N=3, en los gráficos K, R y C.
+"""
+function plot_nash_comparison_combined(res_commonK_n2::Trajectory, res_commonK_n3::Trajectory,
+                                       res_hetero_n2::Trajectory, res_hetero_n3::Trajectory)
+
+    # Definición de Estilos Base
+    styles = Dict(
+        :CommonK_N2 => (color=:red, linestyle=:dash, label="K Privado homogéneo (N=2)"),
+        :CommonK_N3 => (color=:red, linestyle=:solid, label="K Privado homogéneo (N=3)"),
+        :HeteroK_N2 => (color=:green, linestyle=:dash, label="K Privado heterogéneo (N=2)"),
+        :HeteroK_N3 => (color=:green, linestyle=:solid, label="K Privado heterogéneo (N=3)")
+    )
+    
+    # Colores específicos para los 3 agentes individuales (N=3 Hetero)
+    individual_colors = [:orange, :magenta, :cyan]
+
+    t_state = res_commonK_n3.t_state
+    t_ctrl = res_commonK_n3.t_ctrl
+
+    # ----------------------------------------------------------------------
+    # 1. Stock del Recurso (S) - Solo Agregados
+    # ----------------------------------------------------------------------
+    p1 = plot(title="Stock del Recurso", xlabel="Tiempo (t)", ylabel="S", legend=:topright)
+    
+    plot!(p1, t_state, res_commonK_n2.S; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p1, t_state, res_commonK_n3.S; styles[:CommonK_N3]..., linewidth=3)
+    plot!(p1, t_state, res_hetero_n2.S; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p1, t_state, res_hetero_n3.S; styles[:HeteroK_N3]..., linewidth=3)
+    
+    # ----------------------------------------------------------------------
+    # 2. Capital (K) - Agregados + 3 Individuales
+    # ----------------------------------------------------------------------
+    p2 = plot(title="Capital", xlabel="Tiempo (t)", ylabel="K", legend=:topright)
+    
+    # 2.1. Plotear los 4 Agregados
+    plot!(p2, t_state, res_commonK_n2.K; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p2, t_state, res_commonK_n3.K; styles[:CommonK_N3]..., linewidth=3)
+    plot!(p2, t_state, res_hetero_n2.K; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p2, t_state, res_hetero_n3.K; styles[:HeteroK_N3]..., linewidth=3)
+
+    # 2.2. Plotear los 3 Individuales (N=3 Hetero)
+    for i in 1:3
+        plot!(p2, t_state, res_hetero_n3.K_agents[i, :], 
+              label="Kᵢ Agente $i (Hetero N=3)", 
+              linewidth=1.5, 
+              color=individual_colors[i],
+              linestyle=:dot) # Usamos estilo de punto para diferenciar aún más
+    end
+
+    # ----------------------------------------------------------------------
+    # 3. Extracción (R) - Agregados + 3 Individuales
+    # ----------------------------------------------------------------------
+    p3 = plot(title="Extracción", xlabel="Tiempo (t)", ylabel="R", legend=false)
+    
+    # 3.1. Plotear los 4 Agregados
+    plot!(p3, t_ctrl, res_commonK_n2.R; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_commonK_n3.R; styles[:CommonK_N3]..., linewidth=3)
+    plot!(p3, t_ctrl, res_hetero_n2.R; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p3, t_ctrl, res_hetero_n3.R; styles[:HeteroK_N3]..., linewidth=3)
+
+    # 3.2. Plotear los 3 Individuales (N=3 Hetero)
+    for i in 1:3
+        plot!(p3, t_ctrl, res_hetero_n3.R_agents[i, :], 
+              label="Rᵢ Agente $i (Hetero N=3)", 
+              linewidth=1.5, 
+              color=individual_colors[i],
+              linestyle=:dot)
+    end
+
+    # ----------------------------------------------------------------------
+    # 4. Consumo (C) - Agregados + 3 Individuales
+    # ----------------------------------------------------------------------
+    p4 = plot(title="Consumo", xlabel="Tiempo (t)", ylabel="C", legend=false)
+    
+    # 4.1. Plotear los 4 Agregados
+    plot!(p4, t_ctrl, res_commonK_n2.C; styles[:CommonK_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_commonK_n3.C; styles[:CommonK_N3]..., linewidth=3)
+    plot!(p4, t_ctrl, res_hetero_n2.C; styles[:HeteroK_N2]..., linewidth=3)
+    plot!(p4, t_ctrl, res_hetero_n3.C; styles[:HeteroK_N3]..., linewidth=3)
+
+    # 4.2. Plotear los 3 Individuales (N=3 Hetero)
+    for i in 1:3
+        plot!(p4, t_ctrl, res_hetero_n3.C_agents[i, :], 
+              label="Cᵢ Agente $i (Hetero N=3)", 
+              linewidth=1.5, 
+              color=individual_colors[i],
+              linestyle=:dot)
+    end
+
+    # ----------------------------------------------------------------------
+    # 5. Combinar Gráficos
+    # ----------------------------------------------------------------------
+    P_final = plot(p1, p2, p3, p4, 
+                   layout=(2, 2), 
+                   size=(1200, 900), 
+                   plot_title="No cooperativo homogéneo v/s No cooperativo heterogéneo", 
+                   titlefontsize=16,
+                   left_margin=5Plots.mm)
+    
+    
+    return P_final
+end

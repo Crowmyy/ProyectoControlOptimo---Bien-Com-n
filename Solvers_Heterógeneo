@@ -1,0 +1,145 @@
+include("Estructuras.jl")
+import .Estructuras
+using JuMP, Ipopt, LinearAlgebra, Statistics, Printf, ControlSystems
+
+# Nota: La función best_response_hetero_i debe definirse antes o en el mismo scope.
+# (Se asume que la estructura 'Par' es equivalente a 'Parms' para la compatibilidad de campos.)
+
+"""
+nash_openloop_hetero(E::Vector, K0::Vector; par, η, tol, maxit, init=:flat)
+Devuelve un struct Trajectory con la solución del Equilibrio de Nash heterogéneo.
+"""
+
+function best_response_hetero_i(i::Int, n::Int, Ei::Float64, K0i::Float64,
+                                R_others::Matrix{Float64}, par::Parms)
+    N = par.N; Δt = par.T / N
+    m = Model(Ipopt.Optimizer); set_silent(m)
+    @variable(m, S[0:N] >= 0)
+    @variable(m, K[0:N] >= 0)
+    @variable(m, R[1:N] >= 0)
+    @variable(m, C[1:N] >= 0)
+
+    @constraint(m, S[0] == par.S0)
+    @constraint(m, K[0] == K0i)
+
+    # suma R_others excepto i
+    @constraint(m, [k=1:N],
+        S[k] == S[k-1] + Δt * ( - R[k] - sum(R_others[j,k] for j in 1:n if j != i) )
+    )
+    @NLconstraint(m, [k=1:N],
+        K[k] == K[k-1] + Δt * ( Ei * (R[k] + par.εR)^(1 - par.β) * K[k-1]^par.α - C[k] )
+    )
+
+    @constraint(m, [k=1:N], R[k] <= par.Rmax)
+    @constraint(m, [k=1:N], C[k] <= par.Cmax)
+
+    @NLobjective(m, Max,
+        sum( ( (C[k]^(1 - par.γ) - 1) / (1 - par.γ) ) * exp(-par.ρ * ((k - 0.5) * Δt)) * Δt
+             for k in 1:N )
+    )
+
+    optimize!(m)
+    S_v = [value(S[k]) for k in 0:N]
+    K_v = [value(K[k]) for k in 0:N]
+    R_v = [value(R[k]) for k in 1:N]
+    C_v = [value(C[k]) for k in 1:N]
+    return S_v, K_v, R_v, C_v, objective_value(m)
+end
+
+function nash_openloop_hetero(E::Vector{Float64}, K0::Vector{Float64};
+                              par=default_par_hetero(), η=0.35, tol=1e-4, maxit=80,
+                              init=:flat)
+    n = length(E); @assert length(K0)==n
+    N = par.N; Δt = par.T / N
+
+    # Inicialización R, C
+    R = zeros(n, N); C = zeros(n, N)
+    if init === :flat
+        R .= par.S0/(n*par.T)                       # extracción plana por agente
+        C .= min.(0.5, par.Cmax*0.5)                # consumo plano como arranque
+    end
+
+    # 🟢 Ruptura de simetría (Opcional, pero recomendado para heterogeneidad)
+    if init === :flat && n >= 2
+        R[1, :] .+= 1e-6 
+        R[2, :] .-= 1e-6
+    end
+
+    # Bucle de punto fijo (Gauss–Seidel por agente)
+    err_hist = Float64[]
+    for it in 1:maxit
+        R_prev = copy(R); C_prev = copy(C)
+        for i in 1:n
+            # USO DE LA FUNCIÓN best_response_hetero_i ORIGINAL
+            S_i, K_i, R_i, C_i, _ = best_response_hetero_i(i, n, E[i], K0[i], R, par)
+            # relajación
+            R[i, :] = (1-η).*R[i, :] .+ η .* R_i
+            C[i, :] = (1-η).*C[i, :] .+ η .* C_i
+        end
+        err = max(norm(R - R_prev)/max(1e-8, norm(R_prev)),
+                  norm(C - C_prev)/max(1e-8, norm(C_prev)))
+        push!(err_hist, err)
+        if err < tol; break; end
+    end
+
+    # Reconstruye S y K_i hacia delante con R,C finales (Lógica Original)
+    S_final = zeros(N+1); S_final[1] = par.S0
+    K_vectors = [zeros(N+1) for _ in 1:n]; for i in 1:n; K_vectors[i][1] = K0[i]; end
+    for k in 1:N
+        S_final[k+1] = S_final[k] + Δt * ( - sum(R[:,k]) )
+        for i in 1:n
+            K_vectors[i][k+1] = K_vectors[i][k] + Δt * ( E[i] * (R[i,k] + par.εR)^(1-par.β) * K_vectors[i][k]^par.α - C[i,k] )
+        end
+    end
+
+    # Objetivo (por agente) aproximado integrando la utilidad con C final (Lógica Original)
+    obj_vector = [sum( ((C[i,k]^(1-par.γ) - 1)/(1-par.γ)) * exp(-par.ρ*((k-0.5)*Δt)) * Δt for k in 1:N)
+           for i in 1:n]
+
+    t_state = [0:Δt:par.T;]
+    t_ctrl  = [(1:N) .- 0.5;] .* Δt
+
+    # -------------------------------------------------------------
+    # 🟢 CONVERSIÓN AL STRUCT TRAJECTORY (Mapeo y Agregación)
+    # -------------------------------------------------------------
+    
+    # 1. Trayectorias Individuales (Matrices: Agentes x Tiempo)
+    R_agents_matrix = R 
+    C_agents_matrix = C 
+
+    # K está guardado como Vector{Vector}, convertir a Matrix n x (N+1)
+    K_agents_matrix = Matrix{Float64}(undef, n, N + 1)
+    for i in 1:n
+        K_agents_matrix[i, :] = K_vectors[i]
+    end
+    
+    # 2. Trayectorias Agregadas (Vectores)
+    K_agregado = dropdims(sum(K_agents_matrix, dims=1), dims=1)
+    R_agregado = dropdims(sum(R_agents_matrix, dims=1), dims=1)
+    C_agregado = dropdims(sum(C_agents_matrix, dims=1), dims=1)
+    
+    # S ya está en S_final (total)
+    
+    return Trajectory(
+        mode = :nash, 
+        n = n, 
+        t_state = t_state, 
+        t_ctrl = t_ctrl,
+        
+        # Agregados
+        S = S_final, 
+        K = K_agregado, 
+        R = R_agregado, 
+        C = C_agregado,
+        L = nothing, # No es calculado en esta función
+        
+        # Individuales
+        K_agents = K_agents_matrix, 
+        R_agents = R_agents_matrix, 
+        C_agents = C_agents_matrix,
+        
+        # Objetivo (Vector de objetivos individuales)
+        obj = sum(obj_vector)
+    )
+end
+

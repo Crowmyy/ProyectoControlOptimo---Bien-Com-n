@@ -1,0 +1,229 @@
+include("Estructuras.jl")
+import .Estructuras
+using JuMP, Ipopt, LinearAlgebra, Statistics, Printf, ControlSystems
+
+
+
+function best_response_openloop(agentes,i::Int, R_actual::Matrix{Float64}, par::Parms)
+    R_otros = dropdims(sum(R_actual, dims=1), dims=1) .- R_actual[i, :]
+    Δt = par.T / par.N
+
+    m = Model(Ipopt.Optimizer); set_silent(m)
+
+    @variable(m, S[0:par.N] >= 0)
+    @variable(m, K[0:par.N] >= 0)
+    @variable(m, R[1:par.N] >= 0)
+    @variable(m, C[1:par.N] >= 0)
+
+    @constraint(m, S[0] == par.S0)
+    @constraint(m, K[0] == par.K)
+
+    @constraint(m, [k=1:par.N],
+        S[k] == S[k-1] + Δt * ( -R[k] - (agentes-1)*R_otros[k] )
+    )
+
+    @NLconstraint(m, [k=1:par.N],
+        K[k] == K[k-1] +
+               Δt * ((R[k] + par.εR)^(1 - par.β) * K[k-1]^par.α - C[k])
+    )
+
+    @NLobjective(m, Max,
+        sum(
+            ((C[k]^(1 - par.γ) - 1) / (1 - par.γ) - 0.5) *
+            exp(-par.ρ * ((k - 0.5) * Δt)) * Δt
+            for k in 1:par.N
+        )
+    )
+
+    optimize!(m)
+
+    S_v = [value(S[k]) for k in 0:par.N]
+    K_v = [value(K[k]) for k in 0:par.N]
+    R_v = [value(R[k]) for k in 1:par.N]
+    C_v = [value(C[k]) for k in 1:par.N]
+
+    return S_v, K_v, R_v, C_v, objective_value(m)
+end
+
+
+
+# ========= Fijo simétrico (Nash open-loop) por iteración de mejor respuesta =========
+"""
+nash_openloop_fp(n; init=:flat or :coop_guess, η, tol, maxit) -> Dict con trayectorias y métricas.
+- init=:flat usa R_others constante (S0/(n*T)) como arranque.
+  (Si ya tienes la senda cooperativa de R, puedes pasarla como init_vec=... )
+"""
+function nash_openloop_fp(agentes::Int; par, init=:flat,
+                          init_vec=nothing, η=0.35, tol=1e-4, maxit=60)
+
+    Δt = par.T / par.N
+    R_actual = Matrix{Float64}(undef, agentes, par.N)
+
+    if init === :flat
+        R_actual .= par.S0 / (agentes * par.T)
+    elseif init === :coop_guess && init_vec !== nothing
+        @assert length(init_vec)==par.N
+        R_actual .= init_vec
+    else
+        R_actual .= par.S0 / (agentes * par.T)
+    end
+
+    hist = Float64[]
+
+    # El stock S es una única trayectoria compartida (N+1 pasos)
+    S_final = zeros(par.N + 1)
+    
+    # K, R, C deben almacenar n trayectorias (n agentes x pasos de tiempo)
+    K_final = zeros(agentes, par.N + 1)
+    R_final = zeros(agentes, par.N)
+    C_final = zeros(agentes, par.N)
+    Obj_final = zeros(agentes) # Valor objetivo final de cada agente
+
+    for it=1:maxit
+        max_err = 0.0
+        R_siguiente = copy(R_actual)
+       for i in 1:agentes
+            # 1. Calcular la mejor respuesta de este agente (i)
+            S_i, K_i, R_i_new, C_i_new, obj_i = best_response_openloop(agentes, i, R_actual, par)
+            
+            # 2. Calcular el error (sólo para el agente i)
+            err_i = norm(R_i_new - R_actual[i,:]) / max(1e-8, norm(R_actual[i,:]))
+            max_err = max(max_err, err_i) # Guardar el máximo error entre todos los agentes
+            
+            # 3. Aplicar la actualización suavizada (Relaxation)
+            R_siguiente[i, :] = (1-η) * R_actual[i, :] .+ η * R_i_new
+            S_final[:] = S_i            # S es unificado, se actualiza en cada paso
+            K_final[i, :] = K_i
+            R_final[i, :] = R_i_new
+            C_final[i, :] = C_i_new
+            Obj_final[i] = obj_i
+        end
+
+        R_actual = R_siguiente # Aplicar todas las nuevas trayectorias
+        push!(hist, max_err)
+        
+        if max_err < tol; break; end
+    end
+
+    t_state = collect(0:Δt:par.T)
+    t_ctrl  = collect(((1:par.N) .- 0.5) .* Δt)
+    
+
+    return Trajectory(
+        :nash, agentes, t_state, t_ctrl,
+        S_final, 
+        dropdims(sum(K_final, dims=1), dims=1),
+        dropdims(sum(R_final, dims=1), dims=1),
+        dropdims(sum(C_final, dims=1), dims=1),nothing,
+        K_final, R_final, C_final, sum(Obj_final) 
+    )
+end
+
+
+function best_response_commonK(n::Int, R_others::Vector{Float64}, C_others::Vector{Float64}, par::Parms)
+    @assert length(R_others) == par.N
+    @assert length(C_others) == par.N
+    Δt = par.T / par.N
+    m = Model(Ipopt.Optimizer); set_silent(m)
+
+    @variable(m, S[0:par.N] >= 0)
+    @variable(m, K[0:par.N] >= 0)
+    @variable(m, R[1:par.N] >= 0)
+    @variable(m, C[1:par.N] >= 0)
+
+    @constraint(m, S[0] == par.S0)
+    @constraint(m, K[0] == par.K)
+
+    # DINÁMICA DE S (SIN CAMBIOS)
+    @constraint(m, [k=1:par.N], S[k] == S[k-1] + Δt * ( - R[k] - (n-1)*R_others[k] ))
+
+    # DINÁMICA DE K (SIN CAMBIOS - Tu Lógica de Capital Común)
+    @NLconstraint(m, [k=1:par.N],
+        K[k] == K[k-1] + Δt * ( ((R[k] + par.εR)^(1 - par.β)
+                               + (n-1)*(R_others[k] + par.εR)^(1 - par.β))
+                               * K[k-1]^par.α
+                               - ( C[k] + (n-1)*C_others[k] ) )
+    )
+
+    # Cotas y Objetivo (sin cambios)
+    @constraint(m, [k=1:par.N], R[k] <= par.Rmax)
+    @constraint(m, [k=1:par.N], C[k] <= par.Cmax)
+    @constraint(m, [k=0:par.N], K[k] <= par.Kmax)
+    @constraint(m, [k=0:par.N], S[k] <= par.S0)
+
+    @NLobjective(m, Max, sum( ( (C[k]^(1 - par.γ) - 1)/(1 - par.γ) - 0.5 )
+                              * exp(-par.ρ*((k-0.5)*Δt)) * Δt
+                              for k in 1:par.N ))
+
+    optimize!(m)
+    S_v = [value(S[k]) for k in 0:par.N]
+    K_v = [value(K[k]) for k in 0:par.N]
+    R_v = [value(R[k]) for k in 1:par.N]
+    C_v = [value(C[k]) for k in 1:par.N]
+    return S_v, K_v, R_v, C_v, objective_value(m)
+end
+
+function nash_openloop_commonK(n::Int; par=default_par(), η=0.35, tol=1e-4, maxit=80,
+                               init=:flat, θ0=0.5)
+    # R_others y C_others representan las trayectorias conjeturadas del agente SIMÉTRICO representativo.
+    R_others = fill(par.S0/(n*par.T), par.N)
+    C_others = fill(min(par.Cmax*0.5, θ0), par.N)
+
+    hist = Float64[]; S_i=K_i=R_i=C_i=nothing; obj_i=NaN
+    for it=1:maxit
+        # La mejor respuesta utiliza R_others y C_others
+        S_i, K_i, R_i, C_i, obj_i = best_response_commonK(n, R_others, C_others, par)
+        
+        # Cálculo de error (SIN CAMBIOS)
+        errR = norm(R_i - R_others)/max(1e-8, norm(R_others))
+        errC = norm(C_i - C_others)/max(1e-8, norm(C_others))
+        push!(hist, max(errR,errC))
+        
+        # Relajación (SIN CAMBIOS)
+        R_others = (1-η).*R_others .+ η .* R_i
+        C_others = (1-η).*C_others .+ η .* C_i
+        
+        if max(errR,errC) < tol; break; end
+    end
+    
+    # -----------------------------------------------------------------
+    # 🟢 CONVERSIÓN AL STRUCT TRAJECTORY (Mapeo de Salida)
+    # -----------------------------------------------------------------
+    Δt = par.T / par.N
+    t_state = [0:Δt:par.T;]
+    t_ctrl  = [(1:par.N) .- 0.5;] .* Δt
+    
+    # 1. Agregados
+    # R y C agregados son (n * R_i)
+    R_agg = n .* R_i 
+    C_agg = n .* C_i 
+    # S_i y K_i ya son el Stock y Capital Común (agregados)
+
+    # 2. Trayectorias Individuales (simétricas, replicadas)
+    # R_i, C_i, K_i son los resultados de la mejor respuesta (representativos)
+    R_agents_matrix = repeat(R_i', n, 1) 
+    C_agents_matrix = repeat(C_i', n, 1) 
+    K_agents_matrix = repeat(K_i', n, 1) 
+    
+    return Trajectory(
+        mode = :nash, 
+        n = n, 
+        t_state = t_state, 
+        t_ctrl = t_ctrl,
+        
+        # Agregados
+        S = S_i, 
+        K = K_i, 
+        R = R_agg, 
+        C = C_agg,
+        L = nothing, # No calculado
+        
+        # Individuales
+        K_agents = K_agents_matrix, 
+        R_agents = R_agents_matrix, 
+        C_agents = C_agents_matrix,
+        
+        # Objetivo (Scalar, objetivo del agente representativo)
+        obj = obj_i 
+    )
+end

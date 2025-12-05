@@ -1,0 +1,110 @@
+include("Estructuras.jl")
+import .Estructuras
+using Ipopt
+using JuMP
+using Plots
+using Statistics
+
+using JuMP, Ipopt, LinearAlgebra # Asegúrate de tener estos paquetes cargados
+
+"""
+    solve_coop(agentes::Int, par::Parms; fix_L::Union{Nothing,Float64}=nothing)
+
+Resuelve el problema de Control Óptimo Cooperativo para 'agentes' idénticos.
+Utiliza variables agregadas (S, K, R, C) y devuelve un struct Trajectory.
+"""
+function solve_coop(agentes::Int, par::Parms; fix_L::Union{Nothing,Float64}=nothing)
+    
+    Δt = par.T / par.N
+    model = Model(Ipopt.Optimizer)
+    set_silent(model)
+
+    # Variables de control y estado (R, C, K, L se asumen como por agente o total, 
+    # según la lógica del usuario)
+    @variable(model, S[0:par.N] >= 0)
+    @variable(model, K[0:par.N] >= 0) # K es el capital total
+    @variable(model, R[1:par.N] >= 0) # R es la extracción de un solo agente (R_i)
+    @variable(model, C[1:par.N] >= 0) # C es el consumo de un solo agente (C_i)
+    
+    # L como variable o fijo
+    if fix_L === nothing
+        @variable(model, 0 <= L[1:par.N] <= 1)
+    else
+        @variable(model, L[1:par.N])
+        @constraint(model, [k=1:par.N], L[k] == fix_L)
+    end
+
+    # Condiciones iniciales
+    @constraint(model, S[0] == par.S0)
+    # K[0] es la suma de los capitales iniciales individuales (K_total)
+    @constraint(model, K[0] == sum(par.K0)) 
+
+    # Dinámicas (Euler adelante)
+    # S dinámico: D(S) = - n * R_i. Se usa 'agentes' y R[k] (la extracción de un agente)
+    @NLconstraint(model, [k=1:par.N], 
+        S[k] == S[k-1] + Δt * (- agentes * R[k])
+    )
+
+    # K dinámico (Lógica del usuario: usa R_i y K_total)
+    @NLconstraint(model, [k=1:par.N],
+        K[k] == K[k-1] + Δt * ( 
+            (R[k] + par.εR)^(1-par.β) * K[k-1]^par.α * L[k] 
+            - C[k] 
+        )
+    )
+
+    # Cotas (Usando parámetros del struct)
+    @constraint(model, [k=1:par.N], R[k] <= par.Rmax)
+    @constraint(model, [k=1:par.N], C[k] <= par.Cmax)
+    @constraint(model, [k=0:par.N], K[k] <= par.Kmax)
+    @constraint(model, [k=0:par.N], S[k] <= par.S0)
+
+    # Objetivo (Lógica del usuario: n * Utilidad(C_i))
+    @NLobjective(model, Max,
+        agentes*sum(
+            ( (C[k]^(1-par.γ) - 1) / (1-par.γ) - 0.5*L[k]^2 ) * # C[k] es C_i
+            exp(-par.ρ * ((k-0.5)*Δt)) * Δt
+            for k in 1:par.N
+        )
+    )
+
+    optimize!(model)
+    obj = objective_value(model)
+
+    # Extrae solución (R, C, L, son por agente; K, S son agregados)
+    Sv = value.(S); Kv = value.(K); Rv = value.(R); Lv = value.(L); Cv = value.(C)
+    
+    # CÁLCULO DE TRAYECTORIAS AGREGADAS (Para los campos K, R, C del struct Trajectory)
+    # K y S ya son agregados
+    R_agregado = agentes .* Rv # R_total = n * R_i
+    C_agregado = agentes .* Cv # C_total = n * C_i
+
+    # CÁLCULO DE TRAYECTORIAS INDIVIDUALES (Para los campos K_agents, R_agents, C_agents)
+    # R_agents = R_i (el vector Rv replicado n veces)
+    # C_agents = C_i (el vector Cv replicado n veces)
+    # K_agents = K_i (Kv dividido por n, y replicado)
+    R_agents = repeat(Rv', agentes, 1)
+    C_agents = repeat(Cv', agentes, 1)
+    K_agents = repeat((Kv ./ agentes)', agentes, 1)
+
+    # Ejes de tiempo
+    t_state = collect(0:Δt:par.T)
+    t_ctrl  = collect(((1:par.N) .- 0.5) .* Δt) 
+
+    # --- Construimos Trajectory ---
+    return Trajectory(
+        mode = :coop,
+        n = agentes,
+        t_state = t_state,
+        t_ctrl = t_ctrl,
+        S = Sv,
+        K = Kv,
+        R = R_agregado,
+        C = C_agregado,
+        L = Lv,
+        K_agents = K_agents,
+        R_agents = R_agents,
+        C_agents = C_agents,
+        obj = obj
+    )
+end
